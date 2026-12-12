@@ -1,6 +1,19 @@
 from machine import Pin
 import time
 import sys
+
+led = Pin("LED", Pin.OUT)
+
+
+def blink_led():
+    led.value(1)
+    time.sleep_ms(250)
+    led.value(0)
+    time.sleep_ms(250)
+
+
+blink_led()
+
 button = Pin(15, Pin.IN, Pin.PULL_UP)
 
 # the app will start when booted if the button on pin 15 is 
@@ -9,6 +22,7 @@ button = Pin(15, Pin.IN, Pin.PULL_UP)
 # if button.value() == 0:  
 if button.value() == 1:
     print("** Application auto started **")
+    blink_led()
     try:
         import bt_ir
     except Exception as e:
