@@ -13,6 +13,15 @@ from micropython import const
 from ir_tx import Player
 from keys import Keys
 
+led = Pin("LED", Pin.OUT)
+
+
+def blink_led():
+    led.value(1)
+    time.sleep_ms(250)
+    led.value(0)
+
+
 _IRQ_CENTRAL_CONNECT = const(1)
 _IRQ_CENTRAL_DISCONNECT = const(2)
 _IRQ_GATTS_WRITE = const(3)
@@ -163,6 +172,7 @@ class BLEStringServer:
             while True:
                 if self.pending_commands:
                     command = self.pending_commands.pop(0)
+                    blink_led()
                     print("Received:", command)
                     self.handle_command(command)
                 else:
