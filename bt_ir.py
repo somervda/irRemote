@@ -33,6 +33,7 @@ SERVICE = (SERVICE_UUID, ((CHAR_UUID, bluetooth.FLAG_WRITE),))
 IR_PIN = const(17)
 MAX_COMMAND_BYTES = const(100)
 MAX_PENDING_COMMANDS = const(8)
+BLE_IDLE_TIMEOUT_MS = const(600_000)
 INTER_KEY_DELAY_MS = const(100)
 PAUSE_DELAY_MS = const(250)
 
@@ -48,6 +49,7 @@ class BLEStringServer:
 
         # BLE IRQ only queues commands; IR playback runs in the main loop.
         self.pending_commands = []
+        self.last_activity = {}
         self.ble = bluetooth.BLE()
         self.ble.active(True)
         ((self.char_handle,),) = self.ble.gatts_register_services((SERVICE,))
@@ -69,15 +71,20 @@ class BLEStringServer:
     def ble_irq(self, event, data):
         """Handle BLE events without blocking on IR playback or delays."""
         if event == _IRQ_CENTRAL_CONNECT:
+            conn_handle, _, _ = data
+            self.last_activity[conn_handle] = time.ticks_ms()
             print("Bluetooth client connected")
         elif event == _IRQ_CENTRAL_DISCONNECT:
+            conn_handle, _, _ = data
+            self.last_activity.pop(conn_handle, None)
             print("Bluetooth client disconnected")
             self.advertise()
         elif event == _IRQ_GATTS_WRITE:
-            _conn_handle, value_handle = data
-            if value_handle != self.char_handle:
+            conn_handle, value_handle = data
+            if value_handle != self.char_handle or conn_handle not in self.last_activity:
                 return
 
+            self.last_activity[conn_handle] = time.ticks_ms()
             raw = self.ble.gatts_read(self.char_handle)
             if len(self.pending_commands) >= MAX_PENDING_COMMANDS:
                 print("Command queue full; ignoring BLE write")
@@ -88,6 +95,19 @@ class BLEStringServer:
                 print("Ignoring BLE write: invalid UTF-8")
                 return
             self.pending_commands.append(command)
+
+    def disconnect_idle_clients(self):
+        """Close connections that have not written a command in ten minutes."""
+        # Disconnect events can change the tracked handles during the scan.
+        for conn_handle in tuple(self.last_activity):
+            last_activity = self.last_activity.get(conn_handle)
+            if last_activity is None:
+                continue
+            if time.ticks_diff(time.ticks_ms(), last_activity) >= BLE_IDLE_TIMEOUT_MS:
+                self.last_activity.pop(conn_handle, None)
+                # The disconnect IRQ restarts advertising once the link closes.
+                if self.ble.gap_disconnect(conn_handle):
+                    print("Closing idle Bluetooth connection:", conn_handle)
     
     def logger(self,logstring):
         with open('log.txt', 'a')  as log:
@@ -170,6 +190,7 @@ class BLEStringServer:
         print("BLE string server running")
         try:
             while True:
+                self.disconnect_idle_clients()
                 if self.pending_commands:
                     command = self.pending_commands.pop(0)
                     blink_led()
@@ -187,6 +208,7 @@ class BLEStringServer:
         self.ble.irq(None)
         self.ble.gap_advertise(None)
         self.ble.active(False)
+        self.last_activity.clear()
         self.ir_pin.value(0)
 
 
