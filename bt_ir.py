@@ -34,6 +34,7 @@ IR_PIN = const(17)
 MAX_COMMAND_BYTES = const(100)
 MAX_PENDING_COMMANDS = const(8)
 BLE_IDLE_TIMEOUT_MS = const(600_000)
+BLE_IDLE_CHECK_MS = const(1_000)
 INTER_KEY_DELAY_MS = const(100)
 PAUSE_DELAY_MS = const(250)
 
@@ -50,6 +51,7 @@ class BLEStringServer:
         # BLE IRQ only queues commands; IR playback runs in the main loop.
         self.pending_commands = []
         self.last_activity = {}
+        self.next_idle_check = time.ticks_ms()
         self.ble = bluetooth.BLE()
         self.ble.active(True)
         ((self.char_handle,),) = self.ble.gatts_register_services((SERVICE,))
@@ -98,16 +100,29 @@ class BLEStringServer:
 
     def disconnect_idle_clients(self):
         """Close connections that have not written a command in ten minutes."""
+        now = time.ticks_ms()
+        if time.ticks_diff(now, self.next_idle_check) < 0:
+            return
+        self.next_idle_check = time.ticks_add(now, BLE_IDLE_CHECK_MS)
+
         # Disconnect events can change the tracked handles during the scan.
         for conn_handle in tuple(self.last_activity):
             last_activity = self.last_activity.get(conn_handle)
             if last_activity is None:
                 continue
-            if time.ticks_diff(time.ticks_ms(), last_activity) >= BLE_IDLE_TIMEOUT_MS:
-                self.last_activity.pop(conn_handle, None)
-                # The disconnect IRQ restarts advertising once the link closes.
-                if self.ble.gap_disconnect(conn_handle):
-                    print("Closing idle Bluetooth connection:", conn_handle)
+            if time.ticks_diff(now, last_activity) < BLE_IDLE_TIMEOUT_MS:
+                continue
+            try:
+                disconnecting = self.ble.gap_disconnect(conn_handle)
+            except OSError as exc:
+                print("Could not close idle Bluetooth connection:", conn_handle, exc)
+                continue
+            if disconnecting:
+                # Keep tracking the link until its disconnect IRQ.
+                print("Closing idle Bluetooth connection:", conn_handle)
+            elif self.last_activity.pop(conn_handle, None) is not None:
+                # The controller confirms the link is already gone.
+                self.advertise()
     
     def logger(self,logstring):
         with open('log.txt', 'a')  as log:
@@ -131,8 +146,8 @@ class BLEStringServer:
             return False
 
         try:
-            # Construct a fresh Player, as in the original implementation.
-            player = Player(self.ir_pin, verbose=True)
+            # Include the STOP marker. The RP2 driver adds a slot for a trailing space.
+            player = Player(self.ir_pin, verbose=True, asize=len(timings) + 1)
             print(f"{keyname} {timings}")
             player.play(timings)
         except (OSError, ValueError) as exc:

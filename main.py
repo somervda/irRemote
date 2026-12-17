@@ -1,4 +1,4 @@
-from machine import Pin
+from machine import Pin, reset
 import time
 import sys
 
@@ -27,15 +27,15 @@ if button.value() == 1:
         import bt_ir
     except Exception as e:
         print("Exception: Restarting",e)
-        with open('exception.txt', 'a')  as f:
-            # 1. Get the local time tuple 
-            # (year, month, mday, hour, minute, second, weekday, yearday)
-            t = time.localtime()
-            # 2. Format using an f-string with zero-padding (:02d means 2 digits, padded with 0)
-            readable_time = f"{t[0]}-{t[1]:02d}-{t[2]:02d} {t[3]:02d}:{t[4]:02d}:{t[5]:02d}"
-            f.write(f"{readable_time}: " + "\n")
-            sys.print_exception(e,f)
+        try:
+            with open('exception.txt', 'a') as f:
+                t = time.localtime()
+                readable_time = f"{t[0]}-{t[1]:02d}-{t[2]:02d} {t[3]:02d}:{t[4]:02d}:{t[5]:02d}"
+                f.write(f"{readable_time}:\n")
+                sys.print_exception(e, f)
+        except OSError as log_error:
+            print("Could not write exception log:", log_error)
         time.sleep(2)
-        machine.reset()
+        reset()
 else:
     print("** No auto start of app, manually run app to test **")
